@@ -82,34 +82,44 @@ function fitCircle(p){const n=p.length;let sx=0,sy=0;for(const q of p){sx+=q[0];
 function pip(pt,poly){let c=false;const x=pt[0],y=pt[1];for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])c=!c}return c}
 // o: {dpi, offsetMm, tol, smoothMm, tolMm, holes:'auto'|'yes'|'no'}
 function run(rgba,w,h,o){
- const pxmm=o.dpi/25.4,rpx=(o.offsetMm==null?2:o.offsetMm)*pxmm;
+ const pxmm=o.dpi/25.4,rpx=(o.offsetMm==null?1:o.offsetMm)*pxmm;
  let sc=1;const maxPx=o.maxPx||2200;if(Math.max(w,h)>maxPx)sc=maxPx/Math.max(w,h);
  let W0=w,H0=h,data=rgba;
  if(sc<1){const nw=Math.round(w*sc),nh=Math.round(h*sc),nd=new Uint8ClampedArray(nw*nh*4);
   for(let y=0;y<nh;y++)for(let x=0;x<nw;x++){const sx=Math.min(w-1,Math.floor(x/sc)),sy=Math.min(h-1,Math.floor(y/sc));const a=(sy*w+sx)*4,b=(y*nw+x)*4;nd[b]=rgba[a];nd[b+1]=rgba[a+1];nd[b+2]=rgba[a+2];nd[b+3]=rgba[a+3]}
   data=nd;W0=nw;H0=nh}
- const k=pxmm*sc,r=rpx*sc,pad=Math.ceil(r)+6,W=W0+2*pad,H=H0+2*pad;
+ const k=pxmm*sc,r=rpx*sc,sClose=(o.closeMm==null?1.5:o.closeMm)*pxmm*sc,pad=Math.ceil(r+sClose)+6,W=W0+2*pad,H=H0+2*pad;
  let hasAlpha=false;for(let i=0;i<W0*H0;i++)if(data[i*4+3]<250){hasAlpha=true;break}
  const src=new Uint8ClampedArray(W*H*4);
  if(!hasAlpha){const bs=[];for(let x=0;x<W0;x++){bs.push(x*4,((H0-1)*W0+x)*4)}for(let y=0;y<H0;y++){bs.push(y*W0*4,(y*W0+W0-1)*4)}
   const med=c=>{const a=bs.map(i=>data[i+c]).sort((p,q)=>p-q);return a[a.length>>1]};const B=[med(0),med(1),med(2)];
   for(let i=0;i<W*H;i++){src[i*4]=B[0];src[i*4+1]=B[1];src[i*4+2]=B[2];src[i*4+3]=255}}
  for(let y=0;y<H0;y++)for(let x=0;x<W0;x++){const a=(y*W0+x)*4,b=((y+pad)*W+x+pad)*4;src[b]=data[a];src[b+1]=data[a+1];src[b+2]=data[a+2];src[b+3]=data[a+3]}
- const mk=makeMask(src,W,H,o.tol==null?40:o.tol),m=mk.m;
+ const mk=makeMask(src,W,H,o.tol==null?14:o.tol),m=mk.m;
  const minPx=(o.minAreaMm2==null?4:o.minAreaMm2)*k*k;
  removeSmall(m,W,H,minPx,1);               // dust outside
- // holes: interior regions that are not art
- const bg=floodBg(m,W,H),filled=new Uint8Array(W*H);let filledArea=0;
+ // closing: bridge small gaps in thin outlines, then everything enclosed is "inside"
+ const rc=Math.max(1,Math.min(8,Math.round(0.5*k)));
+ const dA=distToFg(m,W,H),mD=new Uint8Array(W*H),rc2=rc*rc;for(let i=0;i<W*H;i++)mD[i]=dA[i]<=rc2?1:0;
+ const bg=floodBg(mD,W,H),filled=new Uint8Array(W*H);let filledArea=0;
  for(let i=0;i<W*H;i++){filled[i]=bg[i]?0:1;filledArea+=filled[i]}
  const hmode=o.holes||"auto",lab=new Int32Array(W*H);
- const thr=hmode==="no"?1e18:hmode==="yes"?Math.max(2*k*k,20):Math.max(100*k*k,(mk.hasAlpha?0.03:0.10)*filledArea);
- for(let i=0;i<W*H;i++){if(!(filled[i]&&!m[i])||lab[i])continue;const st=[i],comp=[i];lab[i]=1;
-  while(st.length){const j=st.pop(),x=j%W,y=(j/W)|0;const nb=[];if(x>0)nb.push(j-1);if(x<W-1)nb.push(j+1);if(y>0)nb.push(j-W);if(y<H-1)nb.push(j+W);
+ const minA=hmode==="no"?1e18:hmode==="yes"?Math.max(2*k*k,20):Math.max(100*k*k,(mk.hasAlpha?0.02:0.06)*filledArea);
+ const minR=hmode==="yes"?0.8*k:(mk.hasAlpha?1.5:3)*k; // a real window is thick; a white sticker border is thin
+ for(let i=0;i<W*H;i++){if(!(filled[i]&&!m[i])||lab[i])continue;const st=[i],comp=[i];lab[i]=1;let mx=0;
+  while(st.length){const j=st.pop(),x=j%W,y=(j/W)|0;if(dA[j]>mx)mx=dA[j];const nb=[];if(x>0)nb.push(j-1);if(x<W-1)nb.push(j+1);if(y>0)nb.push(j-W);if(y<H-1)nb.push(j+W);
    for(const q of nb)if(filled[q]&&!m[q]&&!lab[q]){lab[q]=1;st.push(q);comp.push(q)}}
-  if(comp.length<thr)for(const q of comp)m[q]=1}
+  if(comp.length<minA||Math.sqrt(mx)<minR)for(const q of comp)m[q]=1}
+ // pixels of the closing band outside the art count as art too (offset is reduced by the same amount below)
+ for(let i=0;i<W*H;i++)if(filled[i]&&!m[i]&&bg[i]===0&&mD[i]&&!lab[i])m[i]=1;
+ const rEff=Math.max(0,r-rc);
  // field
  const d2=distToFg(m,W,H),f=new Float32Array(W*H);
- if(r>0.01){for(let i=0;i<W*H;i++)f[i]=Math.sqrt(d2[i])-r-0.5}
+ if(rEff>0.01){
+  if(sClose>0.4){const M1=new Uint8Array(W*H),lim=rEff+sClose+0.5;for(let i=0;i<W*H;i++)M1[i]=Math.sqrt(d2[i])<lim?0:1; // 0 = inside (dilated), 1 = outside
+   const dB=distToFg(M1,W,H); // distance to nearest outside pixel
+   for(let i=0;i<W*H;i++)f[i]=sClose+0.5-Math.sqrt(dB[i])}
+  else for(let i=0;i<W*H;i++)f[i]=Math.sqrt(d2[i])-rEff-0.5}
  else{const g=new Float32Array(W*H);for(let i=0;i<W*H;i++)g[i]=m[i]?1:0;const t=new Float32Array(W*H);
   for(let pass=0;pass<2;pass++){for(let y=0;y<H;y++)for(let x=0;x<W;x++){let s=0,c=0;for(let j=-2;j<=2;j++){const xx=x+j;if(xx>=0&&xx<W){s+=g[y*W+xx];c++}}t[y*W+x]=s/c}
    for(let y=0;y<H;y++)for(let x=0;x<W;x++){let s=0,c=0;for(let j=-2;j<=2;j++){const yy=y+j;if(yy>=0&&yy<H){s+=t[yy*W+x];c++}}g[y*W+x]=s/c}}
@@ -119,7 +129,7 @@ function run(rgba,w,h,o){
  const ar=loops.map(l=>Math.abs(area(l)));
  const out=[];
  loops.forEach((l,i)=>{let depth=0;for(let j=0;j<loops.length;j++)if(j!==i&&ar[j]>ar[i]&&pip(l[0],loops[j]))depth++;
-  const isHole=depth%2===1;if(isHole&&(hmode==="no"||ar[i]<thr*0.5))return;
+  const isHole=depth%2===1;if(isHole&&(hmode==="no"||ar[i]<minA*0.5))return;
   let pts=l.map(([x,y])=>[(x-pad+0.5)/k,(y-pad+0.5)/k]);
   const smoothPx=(o.smoothMm==null?0.9:o.smoothMm)*k;if(smoothPx>0)pts=gaussSmoothClosed(pts,smoothPx);
   const eps=o.tolMm==null?0.12:o.tolMm;let shape=null;
