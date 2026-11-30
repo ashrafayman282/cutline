@@ -1,0 +1,50 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مولّد خط القص - Cut Line Maker</title>
+<style>body{font-family:system-ui,Arial;max-width:860px;margin:16px auto;padding:0 12px;background:#fafafa}
+.box{background:#fff;border:1px solid #ddd;border-radius:10px;padding:12px;margin:10px 0}label{display:block;margin:8px 0}
+input[type=number]{width:90px}button{padding:10px 16px;margin:4px;font-size:16px;border-radius:8px;border:1px solid #888;background:#fff}
+button.p{background:#0a7;color:#fff;border:0}canvas{max-width:100%;border:1px solid #aaa;background:repeating-conic-gradient(#ddd 0 25%,#fff 0 50%) 0 0/16px 16px}small{color:#555}</style>
+<h2>مولّد خط القص أوتوماتيك لساين ماستر</h2>
+<div class="box">
+<p>ارفع صورة (PNG / JPG / PDF). بتقرا الشكل لوحدها، سواء خلفية شفافة أو بيضا أو أي لون. الملفات بتتعمل على جهازك ومبتترفعش لأي مكان.</p>
+<input type="file" id="f" accept="image/*,.pdf,application/pdf">
+<label>دقة الصورة DPI (للـ PNG/JPG): <input id="dpi" type="number" value="300"> <small>(الـ PDF بياخد مقاسه الحقيقي لوحده)</small></label>
+<label>مسافة القص بره الرسمة (مم): <input id="off" type="number" value="2" step="0.5" min="0"></label>
+<label>حساسية الخلفية (للصور بدون شفافية): <input id="tol" type="number" value="40"> <small>(كبّرها لو الخلفية فيها تدرج أو ضوضاء)</small></label>
+<label>نعومة الخط (مم): <input id="sm" type="number" value="0.9" step="0.1" min="0"></label>
+<label>مقاس الورقة: <select id="sheet"><option value="">مقاس الصورة نفسها</option><option value="210x297">A4 (21 × 29.7 سم)</option><option value="330x488">33 × 48.8 سم</option></select>
+ <select id="orient"><option value="auto">اتجاه تلقائي</option><option value="portrait">طولي</option><option value="landscape">عرضي</option></select> <small>(الملف بيطلع بمقاس الورقة بالظبط، والرسمة في النص، وبتصغر لو أكبر من الورقة)</small></label>
+<label><input id="holes" type="checkbox" checked> املا الفراغات الداخلية (قص من برّه بس)</label>
+<label><input id="mk" type="checkbox"> أضف 4 علامات تسجيل في الأركان <small>(الأفضل تسيبها وتخلي ساين ماستر يحط علاماته)</small></label>
+<button class="p" id="go">اعمل خط القص</button>
+<button id="svg" disabled>تحميل SVG</button><button id="dxf" disabled>تحميل DXF</button>
+</div>
+<p id="info"></p><canvas id="c"></canvas>
+<script src="core.js"></script>
+<script>
+const $=i=>document.getElementById(i);let img=null,res=null,name="cut",href="",pdfDpi=null;
+function setImg(src,n){href=src;name=n;img=new Image();img.onload=()=>{$("info").textContent="تم تحميل: "+img.width+"×"+img.height+" بكسل. دوس اعمل خط القص.";};img.src=src}
+async function loadPdf(file){
+ if(!window.pdfjsLib){await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";s.onload=ok;s.onerror=()=>no(new Error("تعذر تحميل قارئ PDF (محتاج إنترنت)"));document.head.appendChild(s)});
+  pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"}
+ const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;const page=await pdf.getPage(1);
+ const sc=300/72,vp=page.getViewport({scale:sc}),cv=document.createElement("canvas");cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);
+ await page.render({canvasContext:cv.getContext("2d"),viewport:vp,background:"rgba(0,0,0,0)"}).promise;
+ pdfDpi=300;$("dpi").value=300;setImg(cv.toDataURL("image/png"),file.name.replace(/\.[^.]+$/,""));
+ if(pdf.numPages>1)$("info").textContent+=" (بياخد أول صفحة بس)"}
+$("f").onchange=async e=>{const f=e.target.files[0];if(!f)return;pdfDpi=null;
+ try{if(/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name))await loadPdf(f);else{const r=new FileReader();r.onload=()=>setImg(r.result,f.name.replace(/\.[^.]+$/,""));r.readAsDataURL(f)}}catch(err){alert(err.message)}};
+$("go").onclick=()=>{if(!img)return alert("ارفع صورة الأول");
+ const c=$("c"),x=c.getContext("2d");c.width=img.width;c.height=img.height;x.clearRect(0,0,c.width,c.height);x.drawImage(img,0,0);
+ const d=x.getImageData(0,0,c.width,c.height),dpi=+$("dpi").value||300;
+ const o={dpi,offsetMm:+$("off").value,tol:+$("tol").value,smoothMm:+$("sm").value,fillHoles:$("holes").checked,marks:$("mk").checked};
+ const sh=$("sheet").value.split("x");if(sh.length===2){o.sheetW=+sh[0];o.sheetH=+sh[1]}o.orient=$("orient").value;
+ res=CutCore.run(d.data,c.width,c.height,o);res.o=o;const LY=CutCore.layout(res,o);const k=dpi/25.4;
+ x.strokeStyle="#f0f";x.lineWidth=Math.max(2,c.width/500);
+ for(const s of res.shapes){x.beginPath();if(s.type==="circle")x.arc(s.cx*k,s.cy*k,s.r*k,0,7);else{s.pts.forEach(([a,b],i)=>i?x.lineTo(a*k,b*k):x.moveTo(a*k,b*k));x.closePath()}x.stroke()}
+ $("info").textContent=res.shapes.length+" خط قص | المقاس "+res.wMm.toFixed(1)+"×"+res.hMm.toFixed(1)+" مم"+(o.sheetW?" | الورقة "+LY.SW+"×"+LY.SH+" مم":"")+(LY.note?" | "+LY.note:"");
+ $("svg").disabled=$("dxf").disabled=false;window.__done=res.shapes.length};
+function dl(t,n,m){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:m}));a.download=n;a.click()}
+$("svg").onclick=()=>dl(CutCore.toSVG(res,res.o,href),name+"_cut.svg","image/svg+xml");
+$("dxf").onclick=()=>dl(CutCore.toDXF(res,res.o),name+"_cut.dxf","application/dxf");
+</script></html>
