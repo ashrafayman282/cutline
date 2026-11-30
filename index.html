@@ -1,50 +1,116 @@
-<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>مولّد خط القص - Cut Line Maker</title>
-<style>body{font-family:system-ui,Arial;max-width:860px;margin:16px auto;padding:0 12px;background:#fafafa}
-.box{background:#fff;border:1px solid #ddd;border-radius:10px;padding:12px;margin:10px 0}label{display:block;margin:8px 0}
-input[type=number]{width:90px}button{padding:10px 16px;margin:4px;font-size:16px;border-radius:8px;border:1px solid #888;background:#fff}
-button.p{background:#0a7;color:#fff;border:0}canvas{max-width:100%;border:1px solid #aaa;background:repeating-conic-gradient(#ddd 0 25%,#fff 0 50%) 0 0/16px 16px}small{color:#555}</style>
-<h2>مولّد خط القص أوتوماتيك لساين ماستر</h2>
-<div class="box">
-<p>ارفع صورة (PNG / JPG / PDF). بتقرا الشكل لوحدها، سواء خلفية شفافة أو بيضا أو أي لون. الملفات بتتعمل على جهازك ومبتترفعش لأي مكان.</p>
-<input type="file" id="f" accept="image/*,.pdf,application/pdf">
-<label>دقة الصورة DPI (للـ PNG/JPG): <input id="dpi" type="number" value="300"> <small>(الـ PDF بياخد مقاسه الحقيقي لوحده)</small></label>
-<label>مسافة القص بره الرسمة (مم): <input id="off" type="number" value="2" step="0.5" min="0"></label>
-<label>حساسية الخلفية (للصور بدون شفافية): <input id="tol" type="number" value="40"> <small>(كبّرها لو الخلفية فيها تدرج أو ضوضاء)</small></label>
-<label>نعومة الخط (مم): <input id="sm" type="number" value="0.9" step="0.1" min="0"></label>
-<label>مقاس الورقة: <select id="sheet"><option value="">مقاس الصورة نفسها</option><option value="210x297">A4 (21 × 29.7 سم)</option><option value="330x488">33 × 48.8 سم</option></select>
- <select id="orient"><option value="auto">اتجاه تلقائي</option><option value="portrait">طولي</option><option value="landscape">عرضي</option></select> <small>(الملف بيطلع بمقاس الورقة بالظبط، والرسمة في النص، وبتصغر لو أكبر من الورقة)</small></label>
-<label><input id="holes" type="checkbox" checked> املا الفراغات الداخلية (قص من برّه بس)</label>
-<label><input id="mk" type="checkbox"> أضف 4 علامات تسجيل في الأركان <small>(الأفضل تسيبها وتخلي ساين ماستر يحط علاماته)</small></label>
-<button class="p" id="go">اعمل خط القص</button>
-<button id="svg" disabled>تحميل SVG</button><button id="dxf" disabled>تحميل DXF</button>
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>قصّاص الأشكال | Cut Line Maker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0f1420;--card:#171e2e;--line:#27304a;--tx:#eef2ff;--mut:#97a3c4;--ac:#22d3a6;--ac2:#4f8cff;--red:#ff5d6c}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#1b2540 0,#0f1420 60%);color:var(--tx);font-family:Cairo,system-ui,Segoe UI,Arial,sans-serif;min-height:100vh}
+.wrap{max-width:980px;margin:0 auto;padding:22px 14px 60px}
+h1{font-size:26px;margin:6px 0 2px}.sub{color:var(--mut);margin:0 0 18px}
+.drop{border:2px dashed #3a4770;border-radius:18px;padding:34px 16px;text-align:center;background:rgba(79,140,255,.06);cursor:pointer;transition:.2s}
+.drop.on,.drop:hover{border-color:var(--ac);background:rgba(34,211,166,.08)}
+.drop b{font-size:19px}.drop small{display:block;color:var(--mut);margin-top:6px}
+.ico{font-size:34px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+.chip{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 12px;display:flex;gap:8px;align-items:center;font-size:14px}
+select,input[type=number]{background:#0e1320;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-family:inherit;font-size:14px}
+input[type=number]{width:74px}
+.sw{position:relative;width:42px;height:24px;display:inline-block}.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;background:#3a4770;border-radius:20px;transition:.2s;cursor:pointer}.sw span:before{content:"";position:absolute;width:18px;height:18px;top:3px;right:3px;background:#fff;border-radius:50%;transition:.2s}
+.sw input:checked+span{background:var(--ac)}.sw input:checked+span:before{right:21px}
+.pieces{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.pc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;gap:10px;align-items:center;position:relative}
+.pc img{width:72px;height:72px;object-fit:contain;background:repeating-conic-gradient(#2a3350 0 25%,#222a40 0 50%) 0 0/12px 12px;border-radius:10px}
+.pc .n{font-size:13px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+.pc .r{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:13px;flex-wrap:wrap}
+.x{position:absolute;top:6px;left:8px;background:none;border:0;color:var(--mut);font-size:18px;cursor:pointer}
+.tag{font-size:11px;background:#223;border:1px solid var(--line);border-radius:20px;padding:1px 8px;color:var(--ac)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-top:18px}
+.sheets{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:10px}
+.sheet{background:#fff;border-radius:10px;padding:6px}.sheet img{width:100%;display:block}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+button.b{font-family:inherit;font-size:15px;font-weight:600;border-radius:12px;padding:10px 16px;border:1px solid var(--line);background:#222c45;color:var(--tx);cursor:pointer}
+button.b.p{background:linear-gradient(135deg,var(--ac),var(--ac2));border:0;color:#04121c}
+.msg{color:var(--mut);font-size:14px}.warn{color:#ffd166}
+details{margin-top:14px}summary{cursor:pointer;color:var(--mut)}
+.adv{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:10px}
+.spin{display:none;color:var(--ac)}
+footer{color:var(--mut);font-size:12px;margin-top:26px;line-height:1.8}
+</style></head><body><div class="wrap">
+<h1>✂️ قصّاص الأشكال</h1>
+<p class="sub">ارفع التصميمات وهو يعمل خط القص والترتيب على الورقة والعلامات لوحده، وتحمّل الملف جاهز لساين ماستر.</p>
+<div class="drop" id="drop"><div class="ico">⬆️</div><b>اسحب الملفات هنا أو دوس للاختيار</b><small>PNG · JPG · PDF — ممكن كذا ملف مرة واحدة</small><input type="file" id="f" multiple accept="image/*,.pdf,application/pdf" hidden></div>
+<div class="bar">
+ <div class="chip">الورقة <select id="sheet"><option value="auto">تلقائي</option><option value="210x297">A4</option><option value="330x488">33 × 48.8 سم</option></select></div>
+ <div class="chip">علامات التسجيل <label class="sw"><input type="checkbox" id="mk" checked><span></span></label></div>
+ <div class="chip">فصل كل شكل لوحده <label class="sw"><input type="checkbox" id="split"><span></span></label></div>
+ <span class="spin" id="spin">⏳ بيحسب...</span>
 </div>
-<p id="info"></p><canvas id="c"></canvas>
+<div class="pieces" id="pieces"></div>
+<div class="panel" id="out" style="display:none"><div class="msg" id="info"></div><div class="sheets" id="sheets"></div><div class="btns" id="allbtns"></div></div>
+<details><summary>⚙️ إعدادات متقدمة (مش لازم تلمسها)</summary><div class="adv">
+ <label>مسافة القص بره الرسمة (مم) <input id="off" type="number" value="2" step="0.5" min="0"></label>
+ <label>المسافة بين القطع (مم) <input id="gap" type="number" value="4" step="1" min="0"></label>
+ <label>الفتحات الداخلية <select id="holes"><option value="auto">تلقائي</option><option value="yes">اقصها دايمًا</option><option value="no">متقصهاش</option></select></label>
+ <label>حساسية الخلفية <input id="tol" type="number" value="40"></label>
+ <label>نعومة الخط (مم) <input id="sm" type="number" value="0.9" step="0.1" min="0"></label>
+ <label>تدوير القطع للترتيب <select id="rot"><option value="1">مسموح</option><option value="0">لأ</option></select></label>
+ <label>تضمين الصورة في SVG <select id="embed"><option value="1">أيوه</option><option value="0">لأ (خطوط القص بس)</option></select></label>
+</div></details>
+<footer>الملفات بتتعمل على جهازك ومبتترفعش لأي مكان. الترتيب بيتم على حدود كل قطعة (مش على الشكل بالظبط). لسه مجرّبتش الملفات جوه SignMaster 5.0 نفسه أو على الماكينة: جرّب أول مرة وقولّي إيه اللي ظهر.</footer>
+</div>
 <script src="core.js"></script>
 <script>
-const $=i=>document.getElementById(i);let img=null,res=null,name="cut",href="",pdfDpi=null;
-function setImg(src,n){href=src;name=n;img=new Image();img.onload=()=>{$("info").textContent="تم تحميل: "+img.width+"×"+img.height+" بكسل. دوس اعمل خط القص.";};img.src=src}
-async function loadPdf(file){
- if(!window.pdfjsLib){await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";s.onload=ok;s.onerror=()=>no(new Error("تعذر تحميل قارئ PDF (محتاج إنترنت)"));document.head.appendChild(s)});
+const $=i=>document.getElementById(i);let pieces=[],uid=0,timer=null,last=null;
+function dpiFrom(buf){const b=new Uint8Array(buf);try{
+ if(b[0]===0x89&&b[1]===0x50){let p=8;while(p<b.length-12){const len=(b[p]<<24|b[p+1]<<16|b[p+2]<<8|b[p+3])>>>0,t=String.fromCharCode(b[p+4],b[p+5],b[p+6],b[p+7]);
+  if(t==="pHYs"){const x=(b[p+8]<<24|b[p+9]<<16|b[p+10]<<8|b[p+11])>>>0;if(b[p+16]===1)return Math.round(x*0.0254)}if(t==="IDAT")break;p+=12+len}}
+ else if(b[0]===0xFF&&b[1]===0xD8){let p=2;while(p<b.length){if(b[p]!==0xFF)break;const m=b[p+1],len=b[p+2]<<8|b[p+3];
+  if(m===0xE0&&b[p+4]===0x4A&&b[p+5]===0x46){const u=b[p+11],x=b[p+12]<<8|b[p+13];if(u===1)return x;if(u===2)return Math.round(x*2.54)}
+  if(m===0xDA)break;p+=2+len}}}catch(e){}return 0}
+function guessDpi(d){return(d>=100&&d<=1200&&d!==72&&d!==96)?d:300}
+function readFile(f){return new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsArrayBuffer(f)})}
+function load(src){return new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error("الصورة دي مش بتفتح"));i.src=src})}
+async function addImage(name,href,dpi){const img=await load(href);const c=document.createElement("canvas");c.width=img.width;c.height=img.height;const x=c.getContext("2d");x.drawImage(img,0,0);
+ pieces.push({id:++uid,name,href,w:c.width,h:c.height,rgba:x.getImageData(0,0,c.width,c.height).data,dpi,qty:1,thumb:href,res:null,key:""})}
+async function addPdf(f){
+ if(!window.pdfjsLib){await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";s.onload=ok;s.onerror=()=>no(new Error("قارئ PDF محتاج إنترنت"));document.head.appendChild(s)});
   pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"}
- const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;const page=await pdf.getPage(1);
- const sc=300/72,vp=page.getViewport({scale:sc}),cv=document.createElement("canvas");cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);
- await page.render({canvasContext:cv.getContext("2d"),viewport:vp,background:"rgba(0,0,0,0)"}).promise;
- pdfDpi=300;$("dpi").value=300;setImg(cv.toDataURL("image/png"),file.name.replace(/\.[^.]+$/,""));
- if(pdf.numPages>1)$("info").textContent+=" (بياخد أول صفحة بس)"}
-$("f").onchange=async e=>{const f=e.target.files[0];if(!f)return;pdfDpi=null;
- try{if(/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name))await loadPdf(f);else{const r=new FileReader();r.onload=()=>setImg(r.result,f.name.replace(/\.[^.]+$/,""));r.readAsDataURL(f)}}catch(err){alert(err.message)}};
-$("go").onclick=()=>{if(!img)return alert("ارفع صورة الأول");
- const c=$("c"),x=c.getContext("2d");c.width=img.width;c.height=img.height;x.clearRect(0,0,c.width,c.height);x.drawImage(img,0,0);
- const d=x.getImageData(0,0,c.width,c.height),dpi=+$("dpi").value||300;
- const o={dpi,offsetMm:+$("off").value,tol:+$("tol").value,smoothMm:+$("sm").value,fillHoles:$("holes").checked,marks:$("mk").checked};
- const sh=$("sheet").value.split("x");if(sh.length===2){o.sheetW=+sh[0];o.sheetH=+sh[1]}o.orient=$("orient").value;
- res=CutCore.run(d.data,c.width,c.height,o);res.o=o;const LY=CutCore.layout(res,o);const k=dpi/25.4;
- x.strokeStyle="#f0f";x.lineWidth=Math.max(2,c.width/500);
- for(const s of res.shapes){x.beginPath();if(s.type==="circle")x.arc(s.cx*k,s.cy*k,s.r*k,0,7);else{s.pts.forEach(([a,b],i)=>i?x.lineTo(a*k,b*k):x.moveTo(a*k,b*k));x.closePath()}x.stroke()}
- $("info").textContent=res.shapes.length+" خط قص | المقاس "+res.wMm.toFixed(1)+"×"+res.hMm.toFixed(1)+" مم"+(o.sheetW?" | الورقة "+LY.SW+"×"+LY.SH+" مم":"")+(LY.note?" | "+LY.note:"");
- $("svg").disabled=$("dxf").disabled=false;window.__done=res.shapes.length};
+ const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+ for(let n=1;n<=Math.min(pdf.numPages,20);n++){const pg=await pdf.getPage(n),vp=pg.getViewport({scale:300/72}),cv=document.createElement("canvas");cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);
+  await pg.render({canvasContext:cv.getContext("2d"),viewport:vp,background:"rgba(0,0,0,0)"}).promise;await addImage(f.name+(pdf.numPages>1?" ص"+n:""),cv.toDataURL("image/png"),300)}}
+async function addFiles(files){$("spin").style.display="inline";await new Promise(r=>setTimeout(r,30));
+ for(const f of files){try{if(/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name))await addPdf(f);else{const buf=await readFile(f);const href=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f)});await addImage(f.name,href,guessDpi(dpiFrom(buf)))}}catch(e){alert(f.name+": "+e.message)}}
+ renderPieces();schedule()}
+function opts(){return{offsetMm:+$("off").value,tol:+$("tol").value,smoothMm:+$("sm").value,holes:$("holes").value}}
+function renderPieces(){const box=$("pieces");box.innerHTML="";
+ pieces.forEach(p=>{const d=document.createElement("div");d.className="pc";
+  d.innerHTML=`<button class="x" title="شيل">✕</button><img src="${p.thumb}"><div><div class="n" title="${p.name}">${p.name}</div><div class="r"><label>العرض <input type="number" step="0.1" min="0.5" value="${(p.w/p.dpi*2.54).toFixed(1)}"> سم</label><label>عدد <input type="number" min="1" max="500" value="${p.qty}"></label></div><div class="r"><span class="tag" data-t></span></div></div>`;
+  const [wi,qi]=d.querySelectorAll("input");
+  wi.onchange=()=>{const cm=+wi.value;if(cm>0){p.dpi=p.w/(cm/2.54);schedule()}};qi.onchange=()=>{p.qty=Math.max(1,Math.min(500,Math.round(+qi.value||1)));schedule()};
+  d.querySelector(".x").onclick=()=>{pieces=pieces.filter(q=>q!==p);renderPieces();schedule()};p.tag=d.querySelector("[data-t]");box.appendChild(d)});updTags()}
+function updTags(){for(const p of pieces)if(p.tag&&p.res)p.tag.textContent=p.res.shapes.filter(s=>!s.hole).length+" خط قص"+(p.res.shapes.some(s=>s.hole)?" + فتحة":"")}
+function schedule(){clearTimeout(timer);$("spin").style.display="inline";timer=setTimeout(compute,120)}
+function compute(){const o=opts();
+ for(const p of pieces){const key=[p.dpi.toFixed(2),o.offsetMm,o.tol,o.smoothMm,o.holes].join("|");if(p.key!==key){p.res=CutCore.run(p.rgba,p.w,p.h,{dpi:p.dpi,...o});p.key=key}}
+ updTags();
+ // build planning pieces (optionally split)
+ const plan=[];for(const p of pieces){const parts=$("split").checked?CutCore.splitPiece(p.res):[p.res];for(const r of parts)plan.push({res:r,qty:p.qty,href:p.href})}
+ const po={sheet:$("sheet").value,marks:$("mk").checked,gapMm:+$("gap").value,rotate:$("rot").value==="1",embed:$("embed").value==="1"};
+ $("spin").style.display="none";
+ if(!plan.length){$("out").style.display="none";return}
+ const P=CutCore.plan(plan,po);last={P,plan,po};
+ $("out").style.display="block";const sh=$("sheets");sh.innerHTML="";const ab=$("allbtns");ab.innerHTML="";
+ if(!P.sheets){$("info").innerHTML='<span class="warn">مقدرتش أرتب القطع. جرّب ورقة أكبر أو قلّل العدد.</span>';return}
+ const n=P.sheets.reduce((a,s)=>a+s.items.length,0);
+ $("info").innerHTML=`تم الترتيب تلقائيًا على <b>${P.sheets.length>1?P.sheets.length+" ورقات":"ورقة "+P.name}</b> · ${n} قطعة`+(P.note?` · <span class="warn">${P.note}</span>`:"");
+ P.sheets.forEach((s,i)=>{const svg=CutCore.toSVG(s,plan,{...po,embed:true});const url=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
+  const d=document.createElement("div");d.innerHTML=`<div class="sheet"><img src="${url}"></div><div class="btns"><button class="b p">تحميل DXF</button><button class="b">تحميل SVG</button><span class="msg">${s.SW}×${s.SH} مم · ${s.items.length} قطعة</span></div>`;
+  const [b1,b2]=d.querySelectorAll("button");b1.onclick=()=>dl(CutCore.toDXF(s,plan,po),"cut_sheet"+(i+1)+".dxf","application/dxf");b2.onclick=()=>dl(CutCore.toSVG(s,plan,po),"cut_sheet"+(i+1)+".svg","image/svg+xml");sh.appendChild(d)});
+ if(P.sheets.length>1){const b=document.createElement("button");b.className="b p";b.textContent="تحميل كل الورقات (DXF)";b.onclick=()=>P.sheets.forEach((s,i)=>setTimeout(()=>dl(CutCore.toDXF(s,plan,po),"cut_sheet"+(i+1)+".dxf","application/dxf"),i*400));ab.appendChild(b)}}
 function dl(t,n,m){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:m}));a.download=n;a.click()}
-$("svg").onclick=()=>dl(CutCore.toSVG(res,res.o,href),name+"_cut.svg","image/svg+xml");
-$("dxf").onclick=()=>dl(CutCore.toDXF(res,res.o),name+"_cut.dxf","application/dxf");
-</script></html>
+const dz=$("drop");dz.onclick=()=>$("f").click();$("f").onchange=e=>{addFiles([...e.target.files]);e.target.value=""};
+["dragover","dragenter"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add("on")}));["dragleave","drop"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove("on")}));
+dz.addEventListener("drop",e=>addFiles([...e.dataTransfer.files]));
+document.addEventListener("paste",e=>{const fs=[...(e.clipboardData?e.clipboardData.files:[])];if(fs.length)addFiles(fs)});
+["sheet","mk","split","off","gap","holes","tol","sm","rot","embed"].forEach(i=>$(i).onchange=schedule);
+</script></body></html>
