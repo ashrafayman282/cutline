@@ -113,28 +113,45 @@ function run(rgba,w,h,o){
  // pixels of the closing band outside the art count as art too (offset is reduced by the same amount below)
  for(let i=0;i<W*H;i++)if(filled[i]&&!m[i]&&bg[i]===0&&mD[i]&&!lab[i])m[i]=1;
  const rEff=Math.max(0,r-rc);
- // field
- const d2=distToFg(m,W,H),f=new Float32Array(W*H);
- if(rEff>0.01){
-  if(sClose>0.4){const M1=new Uint8Array(W*H),lim=rEff+sClose+0.5;for(let i=0;i<W*H;i++)M1[i]=Math.sqrt(d2[i])<lim?0:1; // 0 = inside (dilated), 1 = outside
-   const dB=distToFg(M1,W,H); // distance to nearest outside pixel
-   for(let i=0;i<W*H;i++)f[i]=sClose+0.5-Math.sqrt(dB[i])}
-  else for(let i=0;i<W*H;i++)f[i]=Math.sqrt(d2[i])-rEff-0.5}
- else{const g=new Float32Array(W*H);for(let i=0;i<W*H;i++)g[i]=m[i]?1:0;const t=new Float32Array(W*H);
-  for(let pass=0;pass<2;pass++){for(let y=0;y<H;y++)for(let x=0;x<W;x++){let s=0,c=0;for(let j=-2;j<=2;j++){const xx=x+j;if(xx>=0&&xx<W){s+=g[y*W+xx];c++}}t[y*W+x]=s/c}
-   for(let y=0;y<H;y++)for(let x=0;x<W;x++){let s=0,c=0;for(let j=-2;j<=2;j++){const yy=y+j;if(yy>=0&&yy<H){s+=t[yy*W+x];c++}}g[y*W+x]=s/c}}
-  for(let i=0;i<W*H;i++)f[i]=0.5-g[i]}
- for(let x=0;x<W;x++){f[x]=Math.max(f[x],0.5);f[(H-1)*W+x]=Math.max(f[(H-1)*W+x],0.5)}for(let y=0;y<H;y++){f[y*W]=Math.max(f[y*W],0.5);f[y*W+W-1]=Math.max(f[y*W+W-1],0.5)}
- let loops=marching(f,W,H).filter(l=>Math.abs(area(l))>minPx*0.5);
- const ar=loops.map(l=>Math.abs(area(l)));
- const out=[];
- loops.forEach((l,i)=>{let depth=0;for(let j=0;j<loops.length;j++)if(j!==i&&ar[j]>ar[i]&&pip(l[0],loops[j]))depth++;
-  const isHole=depth%2===1;if(isHole&&(hmode==="no"||ar[i]<minA*0.5))return;
-  let pts=l.map(([x,y])=>[(x-pad+0.5)/k,(y-pad+0.5)/k]);
-  const smoothPx=(o.smoothMm==null?0.9:o.smoothMm)*k;if(smoothPx>0)pts=gaussSmoothClosed(pts,smoothPx);
-  const eps=o.tolMm==null?0.12:o.tolMm;let shape=null;
-  const c=fitCircle(pts);if(c&&c.r>1&&c.err<Math.max(0.15,c.r*0.012)&&c.err/c.r<0.02)shape={type:"circle",cx:c.cx,cy:c.cy,r:c.r,hole:isHole};
-  out.push(shape||{type:"poly",pts:dpClosed(pts,eps),hole:isHole})});
+ // components: every separate piece is processed on its own, so neighbours never merge
+ const lab2=new Int32Array(W*H),comps=[];
+ for(let i=0;i<W*H;i++){if(!m[i]||lab2[i])continue;const id=comps.length+1,st=[i],idx=[i];lab2[i]=id;let cx0=W,cy0=H,cx1=0,cy1=0;
+  while(st.length){const j=st.pop(),x=j%W,y=(j/W)|0;if(x<cx0)cx0=x;if(x>cx1)cx1=x;if(y<cy0)cy0=y;if(y>cy1)cy1=y;
+   for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;const q=ny*W+nx;if(m[q]&&!lab2[q]){lab2[q]=id;st.push(q);idx.push(q)}}}
+  comps.push({id,idx,x0:cx0,y0:cy0,x1:cx1,y1:cy1})}
+ const smoothPx=(o.smoothMm==null?0.9:o.smoothMm)*k,eps=o.tolMm==null?0.12:o.tolMm;
+ const compOut=[];
+ for(const c of comps){if(c.idx.length<minPx)continue;
+  const P=Math.ceil(rEff+sClose)+5,X0=Math.max(0,c.x0-P),Y0=Math.max(0,c.y0-P),X1=Math.min(W-1,c.x1+P),Y1=Math.min(H-1,c.y1+P),cw=X1-X0+1,ch=Y1-Y0+1;
+  const cm=new Uint8Array(cw*ch),om=new Uint8Array(cw*ch);let others=false;
+  for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){const l=lab2[(y+Y0)*W+x+X0];if(l===c.id)cm[y*cw+x]=1;else if(l){om[y*cw+x]=1;others=true}}
+  let rc_=rEff;
+  if(others&&rEff>0){const dO=distToFg(om,cw,ch);let mn=1e18;for(let y=0;y<ch;y++)for(let x=0;x<cw;x++)if(cm[y*cw+x]&&dO[y*cw+x]<mn)mn=dO[y*cw+x];
+   const gap=Math.sqrt(mn);rc_=Math.min(rEff,Math.max(0,(gap-1)*0.5-0.6))}
+  const d2=distToFg(cm,cw,ch),f=new Float32Array(cw*ch);
+  if(rc_>0.01){
+   if(sClose>0.4){const M1=new Uint8Array(cw*ch),lim=rc_+sClose+0.5;for(let i=0;i<cw*ch;i++)M1[i]=Math.sqrt(d2[i])<lim?0:1;
+    const dB=distToFg(M1,cw,ch);for(let i=0;i<cw*ch;i++)f[i]=sClose+0.5-Math.sqrt(dB[i])}
+   else for(let i=0;i<cw*ch;i++)f[i]=Math.sqrt(d2[i])-rc_-0.5}
+  else{const g=new Float32Array(cw*ch);for(let i=0;i<cw*ch;i++)g[i]=cm[i]?1:0;const t=new Float32Array(cw*ch);
+   for(let pass=0;pass<2;pass++){for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){let s_=0,n=0;for(let j=-2;j<=2;j++){const xx=x+j;if(xx>=0&&xx<cw){s_+=g[y*cw+xx];n++}}t[y*cw+x]=s_/n}
+    for(let y=0;y<ch;y++)for(let x=0;x<cw;x++){let s_=0,n=0;for(let j=-2;j<=2;j++){const yy=y+j;if(yy>=0&&yy<ch){s_+=t[yy*cw+x];n++}}g[y*cw+x]=s_/n}}
+   for(let i=0;i<cw*ch;i++)f[i]=0.5-g[i]}
+  for(let x=0;x<cw;x++){f[x]=Math.max(f[x],0.5);f[(ch-1)*cw+x]=Math.max(f[(ch-1)*cw+x],0.5)}for(let y=0;y<ch;y++){f[y*cw]=Math.max(f[y*cw],0.5);f[y*cw+cw-1]=Math.max(f[y*cw+cw-1],0.5)}
+  const loops=marching(f,cw,ch).filter(l=>Math.abs(area(l))>minPx*0.5),ar=loops.map(l=>Math.abs(area(l))),shapes=[];let carea=0;
+  loops.forEach((l,i)=>{let depth=0;for(let j=0;j<loops.length;j++)if(j!==i&&ar[j]>ar[i]&&pip(l[0],loops[j]))depth++;
+   const isHole=depth%2===1;if(isHole&&(hmode==="no"||ar[i]<minA*0.5))return;
+   let pts=l.map(([x,y])=>[(x+X0-pad+0.5)/k,(y+Y0-pad+0.5)/k]);
+   if(smoothPx>0)pts=gaussSmoothClosed(pts,smoothPx);
+   let shape=null;const cc=fitCircle(pts);if(cc&&cc.r>1&&cc.err<Math.max(0.15,cc.r*0.012)&&cc.err/cc.r<0.02)shape={type:"circle",cx:cc.cx,cy:cc.cy,r:cc.r,hole:isHole};
+   shapes.push(shape||{type:"poly",pts:dpClosed(pts,eps),hole:isHole});if(!isHole)carea+=ar[i]});
+  compOut.push({area:carea,shapes})}
+ // repeated grid: many similar pieces -> drop clearly smaller leftovers (registration marks, triangle, order label)
+ let keep=compOut;
+ if(o.dropMarks!==false&&compOut.length>=8){const ars=compOut.map(c=>c.area).sort((p,q)=>p-q),med=ars[ars.length>>1];
+  const similar=compOut.filter(c=>c.area>0.7*med&&c.area<1.4*med).length;
+  if(similar>=5)keep=compOut.filter(c=>c.area>=0.2*med)}
+ const out=[];for(const c of keep)for(const sh of c.shapes)out.push(sh);
  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
  for(const sh of out){if(sh.type==="circle"){x0=Math.min(x0,sh.cx-sh.r);x1=Math.max(x1,sh.cx+sh.r);y0=Math.min(y0,sh.cy-sh.r);y1=Math.max(y1,sh.cy+sh.r)}else for(const[x,y]of sh.pts){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}}
  if(!out.length){x0=0;y0=0;x1=w/pxmm;y1=h/pxmm}
