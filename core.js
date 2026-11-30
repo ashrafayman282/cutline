@@ -19,22 +19,22 @@ function floodBg(solid,w,h){ // returns 1 for pixels connected to border through
  return out}
 function fillHoles(mask,w,h){const bg=floodBg(mask,w,h),o=new Uint8Array(w*h);for(let i=0;i<w*h;i++)o[i]=bg[i]?0:1;return o}
 // ---------- mask: auto-detect background ----------
+// returns {m: art mask (interior background-coloured regions are 0), hasAlpha}
 function makeMask(rgba,w,h,tol){
  let hasAlpha=false;for(let i=0;i<w*h;i++)if(rgba[i*4+3]<250){hasAlpha=true;break}
  const m=new Uint8Array(w*h);
- if(hasAlpha){for(let i=0;i<w*h;i++)m[i]=rgba[i*4+3]>100?1:0;return m}
- // background colour = median of border pixels; background = pixels close to it connected to border
+ if(hasAlpha){for(let i=0;i<w*h;i++)m[i]=rgba[i*4+3]>100?1:0;return {m,hasAlpha}}
  const bs=[];const add=i=>bs.push([rgba[i*4],rgba[i*4+1],rgba[i*4+2]]);
  for(let x=0;x<w;x++){add(x);add((h-1)*w+x)}for(let y=0;y<h;y++){add(y*w);add(y*w+w-1)}
  const med=c=>{const a=bs.map(p=>p[c]).sort((p,q)=>p-q);return a[a.length>>1]};
- const B=[med(0),med(1),med(2)];
- const near=new Uint8Array(w*h),t2=tol*tol;
- for(let i=0;i<w*h;i++){const a=rgba[i*4]-B[0],b=rgba[i*4+1]-B[1],c=rgba[i*4+2]-B[2];near[i]=(a*a+b*b+c*c<=t2)?1:0}
- // solid = not near; bg flood through near pixels from border
- const solid=new Uint8Array(w*h);for(let i=0;i<w*h;i++)solid[i]=near[i]?0:1;
- const bg=floodBg(solid,w,h);for(let i=0;i<w*h;i++)m[i]=bg[i]?0:1;
- // drop specks (noise): remove tiny components later in trace
- return m}
+ const B=[med(0),med(1),med(2)],t2=tol*tol;
+ for(let i=0;i<w*h;i++){const a=rgba[i*4]-B[0],b=rgba[i*4+1]-B[1],c=rgba[i*4+2]-B[2];m[i]=(a*a+b*b+c*c<=t2)?0:1}
+ return {m,hasAlpha}}
+function removeSmall(m,W,H,minPx,val){ // remove 8-connected components of value 1 smaller than minPx
+ const lab=new Uint8Array(W*H);
+ for(let i=0;i<W*H;i++){if(m[i]!==val||lab[i])continue;const st=[i],comp=[i];lab[i]=1;
+  while(st.length){const j=st.pop(),x=j%W,y=(j/W)|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;const q=ny*W+nx;if(m[q]===val&&!lab[q]){lab[q]=1;st.push(q);comp.push(q)}}}
+  if(comp.length<minPx)for(const q of comp)m[q]=1-val}}
 // ---------- marching squares on scalar field (inside = v<0) ----------
 function marching(v,w,h){
  const segs=new Map(); // key point -> [neighbours]
@@ -79,91 +79,134 @@ function fitCircle(p){const n=p.length;let sx=0,sy=0;for(const q of p){sx+=q[0];
  const cx=uc+mx,cy=vc+my;let r=0;for(const q of p)r+=Math.hypot(q[0]-cx,q[1]-cy);r/=n;
  let err=0;for(const q of p)err=Math.max(err,Math.abs(Math.hypot(q[0]-cx,q[1]-cy)-r));return{cx,cy,r,err}}
 // ---------- main ----------
-// o: {dpi, offsetMm, tol, smoothMm, tolMm(simplify), minAreaMm2, fillHoles, marks, markSizeMm, markMarginMm, snapShapes}
+function pip(pt,poly){let c=false;const x=pt[0],y=pt[1];for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])c=!c}return c}
+// o: {dpi, offsetMm, tol, smoothMm, tolMm, holes:'auto'|'yes'|'no'}
 function run(rgba,w,h,o){
- const pxmm=o.dpi/25.4,rpx=(o.offsetMm||0)*pxmm;
- // downscale huge images for speed
- let sc=1;const maxPx=o.maxPx||2200;if(Math.max(w,h)>maxPx){sc=maxPx/Math.max(w,h)}
+ const pxmm=o.dpi/25.4,rpx=(o.offsetMm==null?2:o.offsetMm)*pxmm;
+ let sc=1;const maxPx=o.maxPx||2200;if(Math.max(w,h)>maxPx)sc=maxPx/Math.max(w,h);
  let W0=w,H0=h,data=rgba;
  if(sc<1){const nw=Math.round(w*sc),nh=Math.round(h*sc),nd=new Uint8ClampedArray(nw*nh*4);
   for(let y=0;y<nh;y++)for(let x=0;x<nw;x++){const sx=Math.min(w-1,Math.floor(x/sc)),sy=Math.min(h-1,Math.floor(y/sc));const a=(sy*w+sx)*4,b=(y*nw+x)*4;nd[b]=rgba[a];nd[b+1]=rgba[a+1];nd[b+2]=rgba[a+2];nd[b+3]=rgba[a+3]}
   data=nd;W0=nw;H0=nh}
- const k=pxmm*sc; // px per mm in working image
- const r=rpx*sc,pad=Math.ceil(r)+6,W=W0+2*pad,H=H0+2*pad;
+ const k=pxmm*sc,r=rpx*sc,pad=Math.ceil(r)+6,W=W0+2*pad,H=H0+2*pad;
  let hasAlpha=false;for(let i=0;i<W0*H0;i++)if(data[i*4+3]<250){hasAlpha=true;break}
  const src=new Uint8ClampedArray(W*H*4);
- // pad with background colour (opaque case: border median; alpha case: transparent)
  if(!hasAlpha){const bs=[];for(let x=0;x<W0;x++){bs.push(x*4,((H0-1)*W0+x)*4)}for(let y=0;y<H0;y++){bs.push(y*W0*4,(y*W0+W0-1)*4)}
   const med=c=>{const a=bs.map(i=>data[i+c]).sort((p,q)=>p-q);return a[a.length>>1]};const B=[med(0),med(1),med(2)];
   for(let i=0;i<W*H;i++){src[i*4]=B[0];src[i*4+1]=B[1];src[i*4+2]=B[2];src[i*4+3]=255}}
  for(let y=0;y<H0;y++)for(let x=0;x<W0;x++){const a=(y*W0+x)*4,b=((y+pad)*W+x+pad)*4;src[b]=data[a];src[b+1]=data[a+1];src[b+2]=data[a+2];src[b+3]=data[a+3]}
- let m=makeMask(src,W,H,o.tol==null?40:o.tol);
- // remove specks
+ const mk=makeMask(src,W,H,o.tol==null?40:o.tol),m=mk.m;
  const minPx=(o.minAreaMm2==null?4:o.minAreaMm2)*k*k;
- { const lab=new Int32Array(W*H);for(let i=0;i<W*H;i++){if(!m[i]||lab[i])continue;const st=[i],comp=[i];lab[i]=1;
-   while(st.length){const j=st.pop(),x=j%W,y=(j/W)|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx<0||ny<0||nx>=W||ny>=H)continue;const q=ny*W+nx;if(m[q]&&!lab[q]){lab[q]=1;st.push(q);comp.push(q)}}}
-   if(comp.length<minPx)for(const q of comp)m[q]=0}}
- if(o.fillHoles!==false)m=fillHoles(m,W,H);
- // field: smooth sub-pixel field. outside: dist-to-fg - r - 0.5 ; inside: negative
+ removeSmall(m,W,H,minPx,1);               // dust outside
+ // holes: interior regions that are not art
+ const bg=floodBg(m,W,H),filled=new Uint8Array(W*H);let filledArea=0;
+ for(let i=0;i<W*H;i++){filled[i]=bg[i]?0:1;filledArea+=filled[i]}
+ const hmode=o.holes||"auto",lab=new Int32Array(W*H);
+ const thr=hmode==="no"?1e18:hmode==="yes"?Math.max(2*k*k,20):Math.max(100*k*k,(mk.hasAlpha?0.03:0.10)*filledArea);
+ for(let i=0;i<W*H;i++){if(!(filled[i]&&!m[i])||lab[i])continue;const st=[i],comp=[i];lab[i]=1;
+  while(st.length){const j=st.pop(),x=j%W,y=(j/W)|0;const nb=[];if(x>0)nb.push(j-1);if(x<W-1)nb.push(j+1);if(y>0)nb.push(j-W);if(y<H-1)nb.push(j+W);
+   for(const q of nb)if(filled[q]&&!m[q]&&!lab[q]){lab[q]=1;st.push(q);comp.push(q)}}
+  if(comp.length<thr)for(const q of comp)m[q]=1}
+ // field
  const d2=distToFg(m,W,H),f=new Float32Array(W*H);
  if(r>0.01){for(let i=0;i<W*H;i++)f[i]=Math.sqrt(d2[i])-r-0.5}
- else{ // r=0: blur mask for sub-pixel boundary
-  const g=new Float32Array(W*H);for(let i=0;i<W*H;i++)g[i]=m[i]?1:0;const t=new Float32Array(W*H);
+ else{const g=new Float32Array(W*H);for(let i=0;i<W*H;i++)g[i]=m[i]?1:0;const t=new Float32Array(W*H);
   for(let pass=0;pass<2;pass++){for(let y=0;y<H;y++)for(let x=0;x<W;x++){let s=0,c=0;for(let j=-2;j<=2;j++){const xx=x+j;if(xx>=0&&xx<W){s+=g[y*W+xx];c++}}t[y*W+x]=s/c}
    for(let y=0;y<H;y++)for(let x=0;x<W;x++){let s=0,c=0;for(let j=-2;j<=2;j++){const yy=y+j;if(yy>=0&&yy<H){s+=t[yy*W+x];c++}}g[y*W+x]=s/c}}
   for(let i=0;i<W*H;i++)f[i]=0.5-g[i]}
- // make sure border is outside
  for(let x=0;x<W;x++){f[x]=Math.max(f[x],0.5);f[(H-1)*W+x]=Math.max(f[(H-1)*W+x],0.5)}for(let y=0;y<H;y++){f[y*W]=Math.max(f[y*W],0.5);f[y*W+W-1]=Math.max(f[y*W+W-1],0.5)}
- let loops=marching(f,W,H).filter(l=>Math.abs(area(l))>minPx);
- // drop hole loops: loops fully inside another loop (after fill they shouldn't exist, but offset merges can)
+ let loops=marching(f,W,H).filter(l=>Math.abs(area(l))>minPx*0.5);
+ const ar=loops.map(l=>Math.abs(area(l)));
  const out=[];
- for(const l of loops){
-  let pts=l.map(([x,y])=>[(x-pad+0.5)/k,(y-pad+0.5)/k]); // mm, y down
-  const smoothPx=(o.smoothMm==null?0.9:o.smoothMm)*k;
-  if(smoothPx>0)pts=gaussSmoothClosed(pts,smoothPx);
-  const eps=(o.tolMm==null?0.12:o.tolMm);
-  let shape=null;
-  const raw=pts;
-  if(o.snapShapes!==false){const c=fitCircle(raw);if(c&&c.r>1&&c.err<Math.max(0.15,c.r*0.012)&&c.err/c.r<0.02)shape={type:"circle",cx:c.cx,cy:c.cy,r:c.r}}
-  if(shape)out.push(shape);else out.push({type:"poly",pts:dpClosed(pts,eps)});
- }
- return {shapes:out,wMm:w/pxmm,hMm:h/pxmm}}
-// ---------- layout on sheet ----------
-// o.sheetW/sheetH in mm (omit for "image size"), o.orient: "auto"|"portrait"|"landscape", o.marks, o.markSizeMm, o.markInsetMm
-function layout(res,o){
- const ms=o.markSizeMm||5,inset=o.markInsetMm||8,pad=3;
- let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
- for(const sh of res.shapes){if(sh.type==="circle"){minx=Math.min(minx,sh.cx-sh.r);maxx=Math.max(maxx,sh.cx+sh.r);miny=Math.min(miny,sh.cy-sh.r);maxy=Math.max(maxy,sh.cy+sh.r)}
-  else for(const[x,y]of sh.pts){minx=Math.min(minx,x);maxx=Math.max(maxx,x);miny=Math.min(miny,y);maxy=Math.max(maxy,y)}}
- minx=Math.min(minx,0);miny=Math.min(miny,0);maxx=Math.max(maxx,res.wMm);maxy=Math.max(maxy,res.hMm); // artwork + cut line box
- const bw=maxx-minx,bh=maxy-miny,edge=(o.marks?inset+ms/2:0)+pad;
- let SW,SH,scale=1,note="";
- if(o.sheetW&&o.sheetH){SW=o.sheetW;SH=o.sheetH;
-  const orient=o.orient||"auto";
-  if(orient==="portrait"&&SW>SH||orient==="landscape"&&SW<SH||(orient==="auto"&&((bw>bh)!==(SW>SH))))[SW,SH]=[SH,SW];
-  const aw=SW-2*edge,ah=SH-2*edge;scale=Math.min(1,aw/bw,ah/bh);
-  if(scale<1)note="الرسمة أكبر من الورقة، اتصغرت إلى "+Math.round(scale*100)+"%";}
- else{SW=bw+2*edge+(o.marks?0:0);SH=bh+2*edge}
- if(!(o.sheetW&&o.sheetH)){ if(!o.marks){SW=bw+2*pad;SH=bh+2*pad}}
- const ox=(SW-bw*scale)/2-minx*scale,oy=(SH-bh*scale)/2-miny*scale;
- const T=([x,y])=>[x*scale+ox,y*scale+oy];
- const shapes=res.shapes.map(sh=>sh.type==="circle"?{type:"circle",cx:sh.cx*scale+ox,cy:sh.cy*scale+oy,r:sh.r*scale}:{type:"poly",pts:sh.pts.map(T)});
- const mk=o.marks?[[inset,inset],[SW-inset,inset],[inset,SH-inset],[SW-inset,SH-inset]].map(([cx,cy])=>({cx,cy,s:ms})):[];
- return {SW,SH,shapes,marks:mk,img:{x:ox,y:oy,w:res.wMm*scale,h:res.hMm*scale},scale,note}}
+ loops.forEach((l,i)=>{let depth=0;for(let j=0;j<loops.length;j++)if(j!==i&&ar[j]>ar[i]&&pip(l[0],loops[j]))depth++;
+  const isHole=depth%2===1;if(isHole&&(hmode==="no"||ar[i]<thr*0.5))return;
+  let pts=l.map(([x,y])=>[(x-pad+0.5)/k,(y-pad+0.5)/k]);
+  const smoothPx=(o.smoothMm==null?0.9:o.smoothMm)*k;if(smoothPx>0)pts=gaussSmoothClosed(pts,smoothPx);
+  const eps=o.tolMm==null?0.12:o.tolMm;let shape=null;
+  const c=fitCircle(pts);if(c&&c.r>1&&c.err<Math.max(0.15,c.r*0.012)&&c.err/c.r<0.02)shape={type:"circle",cx:c.cx,cy:c.cy,r:c.r,hole:isHole};
+  out.push(shape||{type:"poly",pts:dpClosed(pts,eps),hole:isHole})});
+ let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+ for(const sh of out){if(sh.type==="circle"){x0=Math.min(x0,sh.cx-sh.r);x1=Math.max(x1,sh.cx+sh.r);y0=Math.min(y0,sh.cy-sh.r);y1=Math.max(y1,sh.cy+sh.r)}else for(const[x,y]of sh.pts){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}}
+ if(!out.length){x0=0;y0=0;x1=w/pxmm;y1=h/pxmm}
+ return {shapes:out,wMm:w/pxmm,hMm:h/pxmm,bb:{x0,y0,x1,y1},holes:out.filter(s=>s.hole).length}}
+function splitPiece(res){ // one piece per outer shape (with its holes)
+ const outers=res.shapes.filter(s=>!s.hole),holes=res.shapes.filter(s=>s.hole);if(outers.length<2)return [res];
+ const poly=sh=>sh.type==="circle"?Array.from({length:24},(_,i)=>[sh.cx+sh.r*Math.cos(i*Math.PI/12),sh.cy+sh.r*Math.sin(i*Math.PI/12)]):sh.pts;
+ const grp=outers.map(o=>({shapes:[o]}));
+ for(const h of holes){const p=poly(h)[0];let best=null,ba=1e18;grp.forEach(g=>{const op=poly(g.shapes[0]);if(pip(p,op)){const a=Math.abs(area(op));if(a<ba){ba=a;best=g}}});(best||grp[0]).shapes.push(h)}
+ return grp.map(g=>{let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const sh of g.shapes){if(sh.type==="circle"){x0=Math.min(x0,sh.cx-sh.r);x1=Math.max(x1,sh.cx+sh.r);y0=Math.min(y0,sh.cy-sh.r);y1=Math.max(y1,sh.cy+sh.r)}else for(const[x,y]of sh.pts){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}}
+  return {shapes:g.shapes,wMm:res.wMm,hMm:res.hMm,bb:{x0,y0,x1,y1},holes:g.shapes.length-1}})}
+// ---------- nesting (MaxRects, best short side fit, 90deg rotation) ----------
+function maxRects(W,H,items,gap,rotate){ // items [{w,h}] -> placements or null entries
+ let free=[{x:0,y:0,w:W+gap,h:H+gap}];const res=[];
+ const order=items.map((it,i)=>i).sort((a,b)=>Math.max(items[b].w,items[b].h)-Math.max(items[a].w,items[a].h)||items[b].w*items[b].h-items[a].w*items[a].h);
+ const out=new Array(items.length).fill(null);
+ for(const idx of order){const it=items[idx];let best=null;
+  for(const fr of free)for(const rot of rotate?[0,1]:[0]){const w=(rot?it.h:it.w)+gap,h=(rot?it.w:it.h)+gap;if(w<=fr.w+1e-9&&h<=fr.h+1e-9){const sc=Math.min(fr.w-w,fr.h-h),sc2=Math.max(fr.w-w,fr.h-h);if(!best||sc<best.sc||sc===best.sc&&sc2<best.sc2)best={x:fr.x,y:fr.y,w,h,rot,sc,sc2}}}
+  if(!best)continue;out[idx]={x:best.x,y:best.y,w:best.w-gap,h:best.h-gap,rot:best.rot};
+  const nf=[];for(const fr of free){if(best.x>=fr.x+fr.w||best.x+best.w<=fr.x||best.y>=fr.y+fr.h||best.y+best.h<=fr.y){nf.push(fr);continue}
+   if(best.x>fr.x)nf.push({x:fr.x,y:fr.y,w:best.x-fr.x,h:fr.h});if(best.x+best.w<fr.x+fr.w)nf.push({x:best.x+best.w,y:fr.y,w:fr.x+fr.w-best.x-best.w,h:fr.h});
+   if(best.y>fr.y)nf.push({x:fr.x,y:fr.y,w:fr.w,h:best.y-fr.y});if(best.y+best.h<fr.y+fr.h)nf.push({x:fr.x,y:best.y+best.h,w:fr.w,h:fr.y+fr.h-best.y-best.h})}
+  free=nf.filter((a,i)=>!nf.some((b,j)=>j!==i&&a.x>=b.x&&a.y>=b.y&&a.x+a.w<=b.x+b.w&&a.y+a.h<=b.y+b.h&&(i>j||!(a.x===b.x&&a.y===b.y&&a.w===b.w&&a.h===b.h))))}
+ return out}
+const SHEETS={A4:[210,297],BIG:[330,488]};
+// pieces: [{res,qty}] ; o: {sheet:'auto'|'WxH', marks, gapMm, rotate, orient}
+function plan(pieces,o){
+ const ms=o.markSizeMm||5,inset=o.markInsetMm||8,edge=(o.marks?inset+ms/2:0)+3,gap=o.gapMm==null?4:o.gapMm;
+ const items=[];pieces.forEach((p,pi)=>{const bw=p.res.bb.x1-p.res.bb.x0,bh=p.res.bb.y1-p.res.bb.y0;for(let q=0;q<(p.qty||1);q++)items.push({pi,bw,bh})});
+ if(!items.length)return {sheets:[],note:""};
+ const tryPack=(SW,SH,allowScale)=>{ // returns sheets list or null
+  const aw=SW-2*edge,ah=SH-2*edge;let its=items.map(it=>({...it,s:1}));
+  for(const it of its){const fit=Math.max(Math.min(aw/it.bw,ah/it.bh),Math.min(aw/it.bh,ah/it.bw));if(fit<1){if(!allowScale)return null;it.s=fit}}
+  const sheets=[];let remaining=its.map((_,i)=>i);let guard=0;
+  while(remaining.length&&guard++<200){const sub=remaining.map(i=>({w:its[i].bw*its[i].s,h:its[i].bh*its[i].s}));
+   const pl=maxRects(aw,ah,sub,gap,o.rotate!==false);const placed=[],rest=[];
+   remaining.forEach((gi,k)=>{if(pl[k])placed.push({gi,p:pl[k]});else rest.push(gi)});
+   if(!placed.length)return null;
+   if(!allowScale&&rest.length)return null;
+   let ex=0,ey=0;for(const{p}of placed){ex=Math.max(ex,p.x+p.w);ey=Math.max(ey,p.y+p.h)}
+   const ox=edge+(aw-ex)/2,oy=edge+(ah-ey)/2;
+   sheets.push({SW,SH,items:placed.map(({gi,p})=>({pi:its[gi].pi,s:its[gi].s,rot:p.rot,x:p.x+ox,y:p.y+oy,w:p.w,h:p.h}))});remaining=rest}
+  return remaining.length?null:sheets};
+ let sheets=null,name="";
+ if(o.sheet&&o.sheet!=="auto"){const[W,H]=o.sheet.split("x").map(Number);
+  const cands=[[W,H],[H,W]];const first=items[0];const landscapeFirst=first.bw>first.bh;
+  cands.sort((a,b)=>((b[0]>b[1])===landscapeFirst)-((a[0]>a[1])===landscapeFirst));
+  for(const[a,b]of cands){sheets=tryPack(a,b,false);if(sheets){name=Math.min(W,H)+"x"+Math.max(W,H);break}}
+  if(!sheets){sheets=tryPack(cands[0][0],cands[0][1],true);name=Math.min(W,H)+"x"+Math.max(W,H)}}
+ else{const order=[SHEETS.A4,SHEETS.BIG];const first=items[0];
+  outer:for(const[W,H]of order){const cands=[[W,H],[H,W]].sort((a,b)=>((b[0]>b[1])===(first.bw>first.bh))-((a[0]>a[1])===(first.bw>first.bh)));
+   for(const[a,b]of cands){sheets=tryPack(a,b,false);if(sheets){name=W===210?"A4":"33×48.8";break outer}}}
+  if(!sheets){const[W,H]=SHEETS.BIG;const l=items[0].bw>items[0].bh;sheets=tryPack(l?H:W,l?W:H,true);name="33×48.8"}}
+ let note="";if(sheets&&sheets.some(s=>s.items.some(i=>i.s<1)))note="في قطع اتصغرت عشان تدخل الورقة";
+ return {sheets,name,note}}
+function xformShape(sh,p,it,res){const b=res.bb,s=it.s,hh=(b.y1-b.y0)*s;
+ const T=([x,y])=>{let qx=(x-b.x0)*s,qy=(y-b.y0)*s;if(it.rot){const t=qx;qx=hh-qy;qy=t}return [qx+it.x,qy+it.y]};
+ if(sh.type==="circle"){const c=T([sh.cx,sh.cy]);return {type:"circle",cx:c[0],cy:c[1],r:sh.r*s,hole:sh.hole}}
+ return {type:"poly",pts:sh.pts.map(T),hole:sh.hole}}
+function sheetGeometry(sheet,pieces,o){
+ const ms=o.markSizeMm||5,inset=o.markInsetMm||8;const shapes=[];
+ for(const it of sheet.items){const p=pieces[it.pi];for(const sh of p.res.shapes)shapes.push(xformShape(sh,p,it,p.res))}
+ const marks=o.marks?[[inset,inset],[sheet.SW-inset,inset],[inset,sheet.SH-inset],[sheet.SW-inset,sheet.SH-inset]].map(([cx,cy])=>({cx,cy,s:ms})):[];
+ return {shapes,marks}}
 // ---------- outputs ----------
-function toSVG(res,o,href){const L=layout(res,o),F=v=>v.toFixed(3);
- let s=`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${F(L.SW)}mm" height="${F(L.SH)}mm" viewBox="0 0 ${F(L.SW)} ${F(L.SH)}">\n`;
- s+=`<rect id="SHEET" x="0" y="0" width="${F(L.SW)}" height="${F(L.SH)}" fill="none" stroke="#999" stroke-width="0.1"/>\n`;
- if(href)s+=`<g id="ARTWORK"><image x="${F(L.img.x)}" y="${F(L.img.y)}" width="${F(L.img.w)}" height="${F(L.img.h)}" xlink:href="${href}"/></g>\n`;
+function toSVG(sheet,pieces,o){const F=v=>v.toFixed(3),G=sheetGeometry(sheet,pieces,o);
+ let s=`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${F(sheet.SW)}mm" height="${F(sheet.SH)}mm" viewBox="0 0 ${F(sheet.SW)} ${F(sheet.SH)}">\n`;
+ s+=`<rect id="SHEET" x="0" y="0" width="${F(sheet.SW)}" height="${F(sheet.SH)}" fill="none" stroke="#999" stroke-width="0.1"/>\n`;
+ let ci=0;if(o.embed!==false){s+=`<g id="ARTWORK">\n`;for(const it of sheet.items){const p=pieces[it.pi];if(!p.href)continue;const b=p.res.bb,hh=(b.y1-b.y0)*it.s;
+  const tr=it.rot?`translate(${F(it.x)} ${F(it.y)}) matrix(0 1 -1 0 ${F(hh)} 0) scale(${F(it.s)}) translate(${F(-b.x0)} ${F(-b.y0)})`:`translate(${F(it.x)} ${F(it.y)}) scale(${F(it.s)}) translate(${F(-b.x0)} ${F(-b.y0)})`;
+  const cid="c"+(ci++);const cps=p.res.shapes.map(sh=>xformShape(sh,p,it,p.res));
+  let dd="";for(const sh of cps){if(sh.type==="circle")dd+=`M${F(sh.cx-sh.r)},${F(sh.cy)} a${F(sh.r)},${F(sh.r)} 0 1,0 ${F(2*sh.r)},0 a${F(sh.r)},${F(sh.r)} 0 1,0 ${F(-2*sh.r)},0 Z `;else dd+=`M${sh.pts.map(q=>F(q[0])+","+F(q[1])).join(" L")} Z `}
+  s+=`<clipPath id="${cid}"><path clip-rule="evenodd" d="${dd}"/></clipPath>\n<g clip-path="url(#${cid})"><image transform="${tr}" x="0" y="0" width="${F(p.res.wMm)}" height="${F(p.res.hMm)}" xlink:href="${p.href}"/></g>\n`}s+=`</g>\n`}
  s+=`<g id="CUT" fill="none" stroke="#ff0000" stroke-width="0.2" stroke-linejoin="round">\n`;
- for(const sh of L.shapes){if(sh.type==="circle")s+=`<circle cx="${F(sh.cx)}" cy="${F(sh.cy)}" r="${F(sh.r)}"/>\n`;else s+=`<path d="M${sh.pts.map(q=>F(q[0])+","+F(q[1])).join(" L")} Z"/>\n`}
- s+=`</g>\n<g id="MARKS" fill="#000">\n`;for(const m of L.marks)s+=`<circle cx="${F(m.cx)}" cy="${F(m.cy)}" r="${m.s/2}"/>\n`;return s+"</g>\n</svg>\n"}
-function toDXF(res,o){const L=layout(res,o),H=L.SH;let d="0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
- for(const sh of L.shapes){if(sh.type==="circle")d+=`0\nCIRCLE\n8\nCUT\n62\n1\n10\n${sh.cx.toFixed(4)}\n20\n${(H-sh.cy).toFixed(4)}\n30\n0\n40\n${sh.r.toFixed(4)}\n`;
+ for(const sh of G.shapes){if(sh.type==="circle")s+=`<circle cx="${F(sh.cx)}" cy="${F(sh.cy)}" r="${F(sh.r)}"/>\n`;else s+=`<path d="M${sh.pts.map(q=>F(q[0])+","+F(q[1])).join(" L")} Z"/>\n`}
+ s+=`</g>\n<g id="MARKS" fill="#000">\n`;for(const m of G.marks)s+=`<circle cx="${F(m.cx)}" cy="${F(m.cy)}" r="${m.s/2}"/>\n`;return s+"</g>\n</svg>\n"}
+function toDXF(sheet,pieces,o){const G=sheetGeometry(sheet,pieces,o),H=sheet.SH;let d="0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
+ for(const sh of G.shapes){if(sh.type==="circle")d+=`0\nCIRCLE\n8\nCUT\n62\n1\n10\n${sh.cx.toFixed(4)}\n20\n${(H-sh.cy).toFixed(4)}\n30\n0\n40\n${sh.r.toFixed(4)}\n`;
   else{d+="0\nPOLYLINE\n8\nCUT\n62\n1\n66\n1\n70\n1\n";for(const[x,y]of sh.pts)d+=`0\nVERTEX\n8\nCUT\n10\n${x.toFixed(4)}\n20\n${(H-y).toFixed(4)}\n30\n0\n`;d+="0\nSEQEND\n8\nCUT\n"}}
- for(const m of L.marks)d+=`0\nCIRCLE\n8\nMARKS\n62\n7\n10\n${m.cx.toFixed(4)}\n20\n${(H-m.cy).toFixed(4)}\n30\n0\n40\n${(m.s/2).toFixed(4)}\n`;
- d+=`0\nPOLYLINE\n8\nSHEET\n62\n8\n66\n1\n70\n1\n`;for(const[x,y]of[[0,0],[L.SW,0],[L.SW,L.SH],[0,L.SH]])d+=`0\nVERTEX\n8\nSHEET\n10\n${x.toFixed(4)}\n20\n${(H-y).toFixed(4)}\n30\n0\n`;d+="0\nSEQEND\n8\nSHEET\n";
+ for(const m of G.marks)d+=`0\nCIRCLE\n8\nMARKS\n62\n7\n10\n${m.cx.toFixed(4)}\n20\n${(H-m.cy).toFixed(4)}\n30\n0\n40\n${(m.s/2).toFixed(4)}\n`;
+ d+=`0\nPOLYLINE\n8\nSHEET\n62\n8\n66\n1\n70\n1\n`;for(const[x,y]of[[0,0],[sheet.SW,0],[sheet.SW,sheet.SH],[0,sheet.SH]])d+=`0\nVERTEX\n8\nSHEET\n10\n${x.toFixed(4)}\n20\n${(H-y).toFixed(4)}\n30\n0\n`;d+="0\nSEQEND\n8\nSHEET\n";
  return d+"0\nENDSEC\n0\nEOF\n"}
-const api={run,layout,toSVG,toDXF,area};
+const api={run,splitPiece,plan,toSVG,toDXF,area,SHEETS};
 if(typeof module!=="undefined")module.exports=api;else root.CutCore=api;
 })(this);
