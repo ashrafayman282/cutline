@@ -207,6 +207,7 @@ function plan(pieces,o){
   if(!sheets){const[W,H]=SHEETS.BIG;const l=items[0].bw>items[0].bh;sheets=tryPack(l?H:W,l?W:H,true);name="33×48.8"}}
  let note="";if(sheets&&sheets.some(s=>s.items.some(i=>i.s<1)))note="في قطع اتصغرت عشان تدخل الورقة";
  return {sheets,name,note}}
+function fullPlan(res,SW,SH){return {sheets:[{SW,SH,items:[{pi:0,s:1,rot:0,x:res.bb.x0,y:res.bb.y0,w:res.bb.x1-res.bb.x0,h:res.bb.y1-res.bb.y0}]}],name:"كاملة "+SW+"×"+SH,note:""}}
 function xformShape(sh,p,it,res){const b=res.bb,s=it.s,hh=(b.y1-b.y0)*s;
  const T=([x,y])=>{let qx=(x-b.x0)*s,qy=(y-b.y0)*s;if(it.rot){const t=qx;qx=hh-qy;qy=t}return [qx+it.x,qy+it.y]};
  if(sh.type==="circle"){const c=T([sh.cx,sh.cy]);return {type:"circle",cx:c[0],cy:c[1],r:sh.r*s,hole:sh.hole}}
@@ -224,6 +225,7 @@ function toSVG(sheet,pieces,o){const F=v=>v.toFixed(3),G=sheetGeometry(sheet,pie
   const tr=it.rot?`translate(${F(it.x)} ${F(it.y)}) matrix(0 1 -1 0 ${F(hh)} 0) scale(${F(it.s)}) translate(${F(-b.x0)} ${F(-b.y0)})`:`translate(${F(it.x)} ${F(it.y)}) scale(${F(it.s)}) translate(${F(-b.x0)} ${F(-b.y0)})`;
   const cid="c"+(ci++);const cps=p.res.shapes.map(sh=>xformShape(sh,p,it,p.res));
   let dd="";for(const sh of cps){if(sh.type==="circle")dd+=`M${F(sh.cx-sh.r)},${F(sh.cy)} a${F(sh.r)},${F(sh.r)} 0 1,0 ${F(2*sh.r)},0 a${F(sh.r)},${F(sh.r)} 0 1,0 ${F(-2*sh.r)},0 Z `;else dd+=`M${sh.pts.map(q=>F(q[0])+","+F(q[1])).join(" L")} Z `}
+  if(p.noClip){s+=`<image transform="${tr}" x="0" y="0" width="${F(p.res.wMm)}" height="${F(p.res.hMm)}" xlink:href="${p.href}"/>\n`;continue}
   s+=`<clipPath id="${cid}"><path clip-rule="evenodd" d="${dd}"/></clipPath>\n<g clip-path="url(#${cid})"><image transform="${tr}" x="0" y="0" width="${F(p.res.wMm)}" height="${F(p.res.hMm)}" xlink:href="${p.href}"/></g>\n`}s+=`</g>\n`}
  s+=`<g id="CUT" fill="none" stroke="#ff0000" stroke-width="0.2" stroke-linejoin="round">\n`;
  for(const sh of G.shapes){if(sh.type==="circle")s+=`<circle cx="${F(sh.cx)}" cy="${F(sh.cy)}" r="${F(sh.r)}"/>\n`;else s+=`<path d="M${sh.pts.map(q=>F(q[0])+","+F(q[1])).join(" L")} Z"/>\n`}
@@ -234,6 +236,6 @@ function toDXF(sheet,pieces,o){const G=sheetGeometry(sheet,pieces,o),H=sheet.SH;
  for(const m of G.marks)d+=`0\nCIRCLE\n8\nMARKS\n62\n7\n10\n${m.cx.toFixed(4)}\n20\n${(H-m.cy).toFixed(4)}\n30\n0\n40\n${(m.s/2).toFixed(4)}\n`;
  d+=`0\nPOLYLINE\n8\nSHEET\n62\n8\n66\n1\n70\n1\n`;for(const[x,y]of[[0,0],[sheet.SW,0],[sheet.SW,sheet.SH],[0,sheet.SH]])d+=`0\nVERTEX\n8\nSHEET\n10\n${x.toFixed(4)}\n20\n${(H-y).toFixed(4)}\n30\n0\n`;d+="0\nSEQEND\n8\nSHEET\n";
  return d+"0\nENDSEC\n0\nEOF\n"}
-const api={run,splitPiece,plan,toSVG,toDXF,area,SHEETS};
+const api={run,splitPiece,plan,fullPlan,toSVG,toDXF,area,SHEETS};
 if(typeof module!=="undefined")module.exports=api;else root.CutCore=api;
 })(this);
